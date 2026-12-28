@@ -1,0 +1,30 @@
+package org.apache.orc.impl;
+import java.util.*; import org.apache.orc.*; import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+public class TestAllZones {
+  static final long H=3600000L, D=24*H;
+  static List<Long> changes(TimeZone z){ List<Long> r=new ArrayList<>(); long a=-2556144000000L, e=2145916800000L; int o=z.getOffset(a);
+    for(long t=a+6*H;t<e;t+=6*H){ int p=z.getOffset(t); if(p!=o){ long lo=t-6*H,hi=t; while(hi-lo>1){ long m=lo+(hi-lo)/2; if(z.getOffset(m)==o)lo=m; else hi=m; } r.add(hi); o=p; } } return r; }
+  static TreeSet<Long> instants(TimeZone z,long wall){ TreeSet<Integer> os=new TreeSet<>(); for(long t=wall-2*D;t<=wall+2*D;t+=H/4)os.add(z.getOffset(t)); TreeSet<Long> r=new TreeSet<>(); for(int o:os) if(z.getOffset(wall-o)==o) r.add(wall-o); return r; }
+  static TimestampColumnStatistics stats(long[] walls){ ColumnStatisticsImpl s=ColumnStatisticsImpl.create(TypeDescription.createTimestamp()); for(long w:walls){ s.updateTimestamp(w,0); s.increment(); } return (TimestampColumnStatistics)s; }
+  @Test public void all(){ TimeZone orig=TimeZone.getDefault(); Random r=new Random(5); String[] ids=TimeZone.getAvailableIDs();
+    long n=0,bad=0,oldBad=0,loose=0,ambiguous=0,cn=0,cbad=0,coldBad=0; Map<String,String> ex=new TreeMap<>(), cex=new TreeMap<>(); Set<String> oldZones=new TreeSet<>();
+    try { for(String id:ids){ TimeZone z=TimeZone.getTimeZone(id); TimeZone.setDefault(z);
+      for(long T:changes(z)) for(int j=0;j<60;j++){ int k=1+r.nextInt(3); long span=j%3==0?2*H:j%3==1?6*H:3*D; long[] v=new long[k],w=new long[k]; long lo=Long.MAX_VALUE,hi=Long.MIN_VALUE,wl=lo,wh=hi;
+        for(int i=0;i<k;i++){ v[i]=T+(long)((r.nextDouble()*2-1)*span); if(j==0)v[i]=T; if(j==1)v[i]=T-1; w[i]=SerializationUtils.convertToUtc(z,v[i]); lo=Math.min(lo,v[i]); hi=Math.max(hi,v[i]); wl=Math.min(wl,w[i]); wh=Math.max(wh,w[i]); }
+        TimestampColumnStatistics s=stats(w); long a=s.getMinimum().getTime(), b=s.getMaximum().getTime(); n++;
+        if(a>lo||b<hi){ bad++; ex.putIfAbsent("BAD "+id,Arrays.toString(v)+" "+a+" "+b); }
+        long oa=SerializationUtils.convertFromUtc(z,wl), ob=SerializationUtils.convertFromUtc(z,wh); if(oa>lo||ob<hi){ oldBad++; oldZones.add(id); }
+        TreeSet<Long> il=instants(z,wl), ih=instants(z,wh); if(il.size()>1||ih.size()>1)ambiguous++;
+        if(a!=il.first()||b!=ih.last()){ loose++; ex.putIfAbsent("LOOSE "+id,Arrays.toString(v)+" "+a+" "+b+" "+il+" "+ih); }
+        // written in another zone
+        TimeZone q=TimeZone.getTimeZone(ids[r.nextInt(ids.length)]); long[] x=new long[k],y=new long[k]; long xl=Long.MAX_VALUE,xh=Long.MIN_VALUE,yl=xl,yh=xh;
+        for(int i=0;i<k;i++){ x[i]=SerializationUtils.convertToUtc(z,v[i])-q.getOffset(v[i])+(j%2)*r.nextInt(7200000); y[i]=SerializationUtils.convertToUtc(q,x[i]); long read=q.hasSameRules(z)?x[i]:x[i]+SerializationUtils.convertBetweenTimezones(q,z,x[i]); xl=Math.min(xl,read); xh=Math.max(xh,read); yl=Math.min(yl,y[i]); yh=Math.max(yh,y[i]); }
+        s=stats(y); a=s.getMinimum().getTime(); b=s.getMaximum().getTime(); cn++;
+        if(a>xl||b<xh){ cbad++; if(cex.size()<25)cex.putIfAbsent(q.getID()+" -> "+id,Arrays.toString(x)+" read "+xl+".."+xh+" stats "+a+".."+b); }
+        if(SerializationUtils.convertFromUtc(z,yl)>xl||SerializationUtils.convertFromUtc(z,yh)<xh)coldBad++;
+      } } } finally { TimeZone.setDefault(orig); }
+    System.out.println("ALLZONES zones "+ids.length+" cases "+n+" ambiguous "+ambiguous+" new misses value "+bad+" old misses value "+oldBad+" in zones "+oldZones.size()+" not tightest "+loose);
+    System.out.println("CROSS cases "+cn+" new misses "+cbad+" old misses "+coldBad); int c=0; for(var e:ex.entrySet()) if(c++<25) System.out.println("EX "+e); for(var e:cex.entrySet()) System.out.println("CEX "+e);
+    assertEquals(0,bad); }
+}
