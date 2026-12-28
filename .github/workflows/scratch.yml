@@ -1,0 +1,22 @@
+name: scratch
+on: { push: { branches: [orc-scratch-1] } }
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { job: [red, green, zones, full] } }
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 3 }
+      - uses: actions/setup-java@v5
+        with: { distribution: zulu, java-version: 17 }
+      - run: |
+          cd java; T='-Dtest=TestOrcTimezonePPD,TestColumnStatistics -Dsurefire.failIfNoSpecifiedTests=false'; M="./mvnw -B -ntp -pl core -am"
+          case ${{ matrix.job }} in
+            red) git checkout HEAD~2 -- core/src/java; $M test $T ;;
+            green) $M test $T ;;
+            zones) cp ../scratch/AllZones.txt core/src/test/org/apache/orc/impl/TestAllZones.java; $M test -Dspotless.check.skip=true -Dcheckstyle.skip=true -Dtest=TestAllZones -Dsurefire.failIfNoSpecifiedTests=false ;;
+            full) ./mvnw -B -ntp verify ;;
+          esac
+      - if: always()
+        run: grep -rhaE "^(ALLZONES|CROSS|EX|CEX) " java/core/target/surefire-reports/ | cut -c1-400 || true
